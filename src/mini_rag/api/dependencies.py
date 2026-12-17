@@ -11,6 +11,8 @@ from mini_rag.repositories import (
     ProjectRepository,
     ResourceRepository,
 )
+from mini_rag.services.chat_service import ChatService
+from mini_rag.services.compaction import CompactionService
 from mini_rag.services.embedding_service import EmbeddingService
 from mini_rag.services.file_service import FileService
 from mini_rag.services.process_service import ProcessService
@@ -85,4 +87,34 @@ def get_process_service(
 ) -> ProcessService:
     return ProcessService(
         file_service, resource_service, chunk_repo, embedding_service
+    )
+
+
+def get_compaction_service(
+    request: Request,
+    generation_llm: LLMInterface = Depends(get_generation_llm),
+    settings: Settings = Depends(get_settings),
+) -> CompactionService:
+    return CompactionService(
+        session_factory=request.app.state.session_factory,
+        generation_llm=generation_llm,
+        settings=settings,
+    )
+
+
+def get_chat_service(
+    request: Request,
+    generation_llm: LLMInterface = Depends(get_generation_llm),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    compaction_service: CompactionService = Depends(get_compaction_service),
+    file_service: FileService = Depends(get_file_service),
+    settings: Settings = Depends(get_settings),
+) -> ChatService:
+    return ChatService(
+        session_factory=request.app.state.session_factory,
+        generation_llm=generation_llm,
+        embedding_service=embedding_service,
+        compaction_service=compaction_service,
+        file_service=file_service,
+        settings=settings,
     )
