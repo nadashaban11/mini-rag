@@ -1,6 +1,16 @@
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 
 from .enums import DocumentTypeEnum
+
+
+@dataclass(frozen=True)
+class GenerationStreamChunk:
+    text: str = ""
+    finish_reason: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class LLMInterface(ABC):
@@ -21,6 +31,16 @@ class LLMInterface(ABC):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
     ) -> str:
+        pass
+
+    @abstractmethod
+    def generate_text_stream(
+        self,
+        prompt: str,
+        chat_history: list[dict] | None = None,
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> AsyncIterator[GenerationStreamChunk]:
         pass
 
     @abstractmethod

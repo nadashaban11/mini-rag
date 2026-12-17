@@ -1,3 +1,4 @@
+from ..core.error_codes import ChatErrorCode
 from ..core.exceptions import LLMProviderError
 from ..llm.interface import LLMInterface
 
@@ -25,14 +26,18 @@ class EmbeddingService:
             if len(vectors) != len(batch_texts):
                 raise LLMProviderError(
                     f"Embedding provider returned {len(vectors)} vectors "
-                    f"for {len(batch_texts)} texts"
+                    f"for {len(batch_texts)} texts",
+                    error_code=ChatErrorCode.LLM_INVALID_RESPONSE.value,
+                    retryable=False,
                 )
 
             for vector in vectors:
                 if len(vector) != self.embedding_size:
                     raise LLMProviderError(
                         f"Embedding provider returned a vector of size "
-                        f"{len(vector)}, expected {self.embedding_size}"
+                        f"{len(vector)}, expected {self.embedding_size}",
+                        error_code=ChatErrorCode.LLM_INVALID_RESPONSE.value,
+                        retryable=False,
                     )
 
             embeddings.extend(vectors)
