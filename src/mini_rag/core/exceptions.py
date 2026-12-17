@@ -65,6 +65,8 @@ class LLMNotConfiguredError(MiniRagError):
 
     status_code: int = 500
     message: str = "LLM provider is not configured"
+    error_code: str = "llm_not_configured"
+    retryable: bool = False
 
 
 class UnsupportedLLMProviderError(MiniRagError):
@@ -72,6 +74,8 @@ class UnsupportedLLMProviderError(MiniRagError):
 
     status_code: int = 500
     message: str = "LLM provider is not supported"
+    error_code: str = "chat_internal_error"
+    retryable: bool = False
 
 
 class LLMProviderError(MiniRagError):
@@ -79,6 +83,53 @@ class LLMProviderError(MiniRagError):
 
     status_code: int = 502
     message: str = "The LLM provider request failed"
+    error_code: str = "llm_upstream_error"
+    retryable: bool = True
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        error_code: str | None = None,
+        retryable: bool | None = None,
+    ):
+        super().__init__(message)
+        if error_code is not None:
+            self.error_code = error_code
+        if retryable is not None:
+            self.retryable = retryable
+
+
+class ChatError(MiniRagError):
+    """Domain error carrying a stable chat error code."""
+
+    status_code: int = 500
+    message: str = "Chat failed"
+    error_code: str = "chat_internal_error"
+    retryable: bool = False
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        error_code: str | None = None,
+        retryable: bool | None = None,
+        status_code: int | None = None,
+    ):
+        super().__init__(message)
+        if error_code is not None:
+            self.error_code = error_code
+        if retryable is not None:
+            self.retryable = retryable
+        if status_code is not None:
+            self.status_code = status_code
+
+
+class ConversationNotFoundError(MiniRagError):
+    """Raised when the requested conversation does not exist in the project."""
+
+    status_code: int = 404
+    message: str = "Conversation not found"
 
 
 class InvalidFileNameError(MiniRagError):

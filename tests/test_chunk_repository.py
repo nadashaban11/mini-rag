@@ -3,7 +3,7 @@ import uuid
 
 from sqlalchemy.dialects import postgresql
 
-from mini_rag.models import Chunk
+from mini_rag.models import Chunk, Resource
 from mini_rag.repositories.chunk import ChunkMatch, ChunkRepository
 
 
@@ -28,7 +28,14 @@ class FakeSession:
 class ChunkRepositorySearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_returns_matches_with_distance(self) -> None:
         chunk = Chunk(chunk_text="hello", chunk_order=0)
-        session = FakeSession([(chunk, 0.25)])
+        resource = Resource(
+            project_uuid=uuid.uuid4(),
+            stored_filename="abc.txt",
+            original_filename="hello.txt",
+            content_type="text/plain",
+            size=5,
+        )
+        session = FakeSession([(chunk, resource, 0.25)])
         repo = ChunkRepository(session)
 
         matches = await repo.search_by_project(
@@ -36,7 +43,8 @@ class ChunkRepositorySearchTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(
-            matches, [ChunkMatch(chunk=chunk, distance=0.25)]
+            matches,
+            [ChunkMatch(chunk=chunk, resource=resource, distance=0.25)],
         )
 
     async def test_query_is_scoped_to_project_and_ordered_by_distance(self) -> None:

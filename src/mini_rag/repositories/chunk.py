@@ -10,6 +10,7 @@ from ..models import Chunk, Resource
 @dataclass(frozen=True)
 class ChunkMatch:
     chunk: Chunk
+    resource: Resource
     distance: float
 
 
@@ -49,7 +50,7 @@ class ChunkRepository:
             "distance"
         )
         result = await self.session.execute(
-            select(Chunk, distance)
+            select(Chunk, Resource, distance)
             .join(Resource, Chunk.resource_uuid == Resource.id)
             .where(
                 Resource.project_uuid == project_uuid,
@@ -59,6 +60,10 @@ class ChunkRepository:
             .limit(top_k)
         )
         return [
-            ChunkMatch(chunk=row[0], distance=float(row[1]))
+            ChunkMatch(
+                chunk=row[0],
+                resource=row[1],
+                distance=float(row[2]),
+            )
             for row in result.all()
         ]
