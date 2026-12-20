@@ -291,9 +291,13 @@ class ChatService:
                 ]
 
                 matches = await RetrievalService(
-                    ChunkRepository(session), self.embedding_service
-                ).search_by_embedding(
+                    ChunkRepository(session),
+                    self.embedding_service,
+                    min_similarity=self.settings.CHAT_RETRIEVAL_MIN_SIMILARITY,
+                    rrf_k=self.settings.CHAT_RRF_K,
+                ).search_hybrid_by_embedding(
                     resolved_project_uuid,
+                    query,
                     query_embedding,
                     self.settings.CHAT_RETRIEVAL_LIMIT,
                 )

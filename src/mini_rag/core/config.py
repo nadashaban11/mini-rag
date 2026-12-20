@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     CHAT_SUMMARY_MAX_TOKENS: int = Field(default=1000, gt=0)
     CHAT_CHARS_PER_TOKEN: int = Field(default=4, gt=0)
     CHAT_RETRIEVAL_LIMIT: int = Field(default=50, gt=0)
+    CHAT_RETRIEVAL_MIN_SIMILARITY: float = Field(
+        default=0.25, ge=-1.0, le=1.0
+    )
+    CHAT_RRF_K: int = Field(default=60, gt=0)
     CHAT_EVIDENCE_MAX_ITEMS: int = Field(default=8, gt=0)
     CHAT_EVIDENCE_MAX_CHARS: int = Field(default=6000, gt=0)
     CHAT_EVIDENCE_SNIPPET_CHARS: int = Field(default=500, gt=0)

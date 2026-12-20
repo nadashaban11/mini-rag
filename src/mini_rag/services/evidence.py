@@ -13,7 +13,7 @@ class EvidenceCandidate:
     title: str
     text: str
     locator: str | None
-    vector_rank: int
+    vector_rank: int | None
     final_rank: int
     keyword_rank: int | None = None
     rrf_score: float | None = None
@@ -30,7 +30,7 @@ class SelectedEvidence:
     locator: str | None
     text: str
     snippet: str
-    vector_rank: int
+    vector_rank: int | None
     final_rank: int
     keyword_rank: int | None = None
     rrf_score: float | None = None
@@ -59,6 +59,9 @@ def build_candidates(matches: Sequence[ChunkMatch]) -> list[EvidenceCandidate]:
         if chunk.id is None or chunk.id in seen_chunk_ids:
             continue
         seen_chunk_ids.add(chunk.id)
+        vector_rank = match.vector_rank
+        if vector_rank is None and match.keyword_rank is None:
+            vector_rank = len(candidates) + 1
         candidates.append(
             EvidenceCandidate(
                 chunk_uuid=chunk.id,
@@ -66,8 +69,10 @@ def build_candidates(matches: Sequence[ChunkMatch]) -> list[EvidenceCandidate]:
                 title=resource.original_filename or resource.stored_filename,
                 text=chunk.chunk_text or "",
                 locator=format_locator(chunk.chunk_metadata),
-                vector_rank=len(candidates) + 1,
+                vector_rank=vector_rank,
                 final_rank=len(candidates) + 1,
+                keyword_rank=match.keyword_rank,
+                rrf_score=match.rrf_score,
             )
         )
     return candidates

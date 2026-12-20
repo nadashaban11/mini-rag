@@ -320,6 +320,7 @@ class PrepareChatTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 FakeResult(scalars_list=[]),
                 FakeResult(rows=[(chunk, resource, 0.2)]),
+                FakeResult(rows=[]),
             ]
         )
         factory = FakeSessionFactory([session1, session2])
@@ -351,7 +352,7 @@ class PrepareChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempts[0].provider, "openai")
         self.assertEqual(attempts[0].model_id, "gpt-test")
         self.assertEqual(attempts[0].prompt_version, "v1")
-        self.assertEqual(attempts[0].retrieval_version, "vector-v1")
+        self.assertEqual(attempts[0].retrieval_version, "hybrid-rrf-v1")
         self.assertTrue(session1.committed)
         self.assertTrue(session2.committed)
         self.assertTrue(session1.closed and session2.closed)
@@ -386,6 +387,7 @@ class PrepareChatTests(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
                 FakeResult(scalars_list=[]),
+                FakeResult(rows=[]),
                 FakeResult(rows=[]),
             ]
         )
@@ -441,6 +443,7 @@ class PrepareChatTests(unittest.IsolatedAsyncioTestCase):
                 FakeResult(scalar=conversation),
                 FakeResult(scalars_list=[old, recent_user, recent_assistant]),
                 FakeResult(rows=[(chunk, resource, 0.1)]),
+                FakeResult(rows=[]),
             ]
         )
         factory = FakeSessionFactory([session1, session2])
@@ -571,6 +574,7 @@ class PrepareChatTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 FakeResult(scalars_list=[]),
                 FakeResult(rows=[(chunk, resource, 0.1)]),
+                FakeResult(rows=[]),
             ]
         )
         attempt_holder = {}

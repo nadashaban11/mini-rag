@@ -60,3 +60,45 @@ class ChunkRepositorySearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("resources.project_uuid", sql)
         self.assertIn("ORDER BY", sql)
         self.assertIn("LIMIT", sql)
+
+    async def test_keyword_search_uses_fts_scoped_to_project(self) -> None:
+        chunk = Chunk(chunk_text="policy text", chunk_order=1)
+        resource = Resource(
+            project_uuid=uuid.uuid4(),
+            stored_filename="policy.txt",
+            original_filename="policy.txt",
+            content_type="text/plain",
+            size=11,
+        )
+        session = FakeSession([(chunk, resource, 0.5)])
+        repo = ChunkRepository(session)
+
+        matches = await repo.search_keyword_by_project(
+            uuid.uuid4(), "policy text", top_k=4
+        )
+
+        self.assertEqual(
+            matches,
+            [ChunkMatch(chunk=chunk, resource=resource, distance=None)],
+        )
+        sql = str(
+            session.statements[0].compile(dialect=postgresql.dialect())
+        )
+        self.assertIn("to_tsvector", sql)
+        self.assertIn("websearch_to_tsquery", sql)
+        self.assertIn("@@", sql)
+        self.assertIn("ts_rank_cd", sql)
+        self.assertIn("resources.project_uuid", sql)
+        self.assertIn("ORDER BY", sql)
+        self.assertIn("LIMIT", sql)
+        self.assertIn("%(param_1)s", sql)
+
+    async def test_keyword_search_skips_blank_query(self) -> None:
+        session = FakeSession()
+        repo = ChunkRepository(session)
+
+        self.assertEqual(
+            await repo.search_keyword_by_project(uuid.uuid4(), "   ", top_k=4),
+            [],
+        )
+        self.assertEqual(session.statements, [])

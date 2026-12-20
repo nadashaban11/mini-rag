@@ -84,6 +84,25 @@ class ConversationRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.added, [conversation])
         self.assertTrue(session.flushed)
 
+    async def test_list_by_project_counts_messages_and_paginates(self) -> None:
+        conversation = Conversation(project_uuid=uuid.uuid4())
+        session = FakeSession([(conversation, 3)])
+        repo = ConversationRepository(session)
+
+        rows = await repo.list_by_project(
+            conversation.project_uuid, limit=10, offset=5
+        )
+
+        self.assertEqual(rows, [(conversation, 3)])
+        sql = str(
+            session.statements[0].compile(dialect=postgresql.dialect())
+        )
+        self.assertIn("count(messages.id)", sql)
+        self.assertIn("conversations.project_uuid", sql)
+        self.assertIn("ORDER BY conversations.created_at DESC", sql)
+        self.assertIn("LIMIT", sql)
+        self.assertIn("OFFSET", sql)
+
 
 class MessageRepositoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_by_conversation_orders_by_position(self) -> None:

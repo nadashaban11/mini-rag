@@ -37,8 +37,9 @@ docker compose -f docker/docker-compose.yml down
 
 1. **Upload** a file to a project.
 2. **Process** the file: extract text, split it into chunks, embed the chunks in batches, and store them in PostgreSQL/pgvector.
-3. **Chat** with the project: retrieve the closest chunks for the question, build a grounded prompt, and stream an answer with citations such as `[S1]`.
+3. **Chat** with the project: retrieve matching chunks using vector similarity and keyword search, build a grounded prompt, and stream an answer with citations such as `[S1]`.
 4. **Persist** the conversation, evidence, answer, citations, token usage, and status.
+5. **Inspect** conversation history through read-only API endpoints.
 
 If no usable evidence is found, the endpoint returns the exact refusal message without calling the generation model.
 
@@ -48,7 +49,7 @@ If no usable evidence is found, the endpoint returns the exact refusal message w
 flowchart TD
     A["1. Add documents to a project"] --> B["2. Process documents<br/>(split into searchable pieces)"]
     B --> C["3. Ask a question in a conversation"]
-    C --> D["4. Find relevant passages in<br/>that project's documents"]
+    C --> D["4. Find matching passages using<br/>semantic and keyword search"]
     D --> E{"Relevant passages found?"}
     E -- "No" --> F["Reply: cannot answer from these documents<br/>(AI model is not called)"]
     E -- "Yes" --> G["5. Ask the AI model to answer<br/>using only those passages"]
@@ -71,8 +72,8 @@ sequenceDiagram
     User->>API: Ask a question (optional conversation ID)
     API->>DB: Save question and start answer record
     API->>DB: Load summary and previous successful turns
-    API->>Search: Find similar passages in this project
-    Search-->>API: Candidate passages
+    API->>Search: Find vector + keyword matches in this project
+    Search-->>API: Fused, ranked candidate passages
     API->>DB: Save candidate passages and selected evidence
     alt No evidence selected
         API-->>User: Stream refusal message (no AI call)
@@ -94,6 +95,8 @@ sequenceDiagram
 | `POST` | `/api/v1/data/upload/{project_id}` | Upload a file to a project |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, chunk, embed, and store a file |
 | `POST` | `/api/v1/{project_id}/chat/stream` | Stream a grounded chat answer |
+| `GET` | `/api/v1/{project_id}/conversations` | List conversations for a project |
+| `GET` | `/api/v1/{project_id}/conversations/{conversation_id}` | Fetch one conversation's turns |
 | `DELETE` | `/api/v1/data/{project_id}/files/{file_id}` | Delete a file and its chunks |
 | `DELETE` | `/api/v1/data/{project_id}` | Delete a project and its stored files |
 | `GET` | `/api/v1/health` | Health check |
@@ -183,7 +186,7 @@ The response is `Content-Type: text/event-stream`. Headers include:
 - `X-Accel-Buffering: no`
 - `Cache-Control: no-cache`
 
-The endpoint retrieves vector candidates only from this project's embedded chunks, selects up to `CHAT_EVIDENCE_MAX_ITEMS` items and `CHAT_EVIDENCE_MAX_CHARS` characters of non-empty evidence, saves all candidates plus the selected subset, and streams the answer.
+The endpoint retrieves candidates from this project's chunks using hybrid search: vector similarity filtered by `CHAT_RETRIEVAL_MIN_SIMILARITY`, plus PostgreSQL keyword search, fused with reciprocal rank fusion (RRF). It selects up to `CHAT_EVIDENCE_MAX_ITEMS` items and `CHAT_EVIDENCE_MAX_CHARS` characters of non-empty evidence, saves all candidates plus the selected subset, and streams the answer.
 
 #### SSE events
 
@@ -216,6 +219,8 @@ data: {"assistant_message_id":"...","answer_attempt_id":"...","status":"answered
 #### Chat behavior
 
 - **Grounded answers:** the prompt tells the model to answer only from the provided evidence, cite claims with `[S1]`-style markers, and refuse if the evidence does not support an answer.
+- **Hybrid retrieval:** vector matches use cosine similarity (`1 - distance >= CHAT_RETRIEVAL_MIN_SIMILARITY`). Keyword matches use PostgreSQL full-text search (`english` configuration, `websearch_to_tsquery`, `ts_rank_cd`). Both result lists are fetched up to `CHAT_RETRIEVAL_LIMIT` and merged with RRF: `sum(1 / (CHAT_RRF_K + rank))`, ranked by fused score.
+- **Evidence ranks:** saved candidate evidence records the chunk's `vector_rank`, `keyword_rank`, and `rrf_score`. A chunk can be keyword-only if it appears only in full-text results; vector-only chunks below the similarity threshold are dropped. Retrieval version is `hybrid-rrf-v1`.
 - **Code-level refusal:** if no evidence is selected, the generation model is not called. The service streams `Not found on the provided documents.` and saves an attempt with status `refused`.
 - **Citations:** valid in-range markers are saved as citation snapshots and make `citation_status=verified`. Missing or invalid markers make it `failed`; valid markers in the same answer are still saved.
 - **Conversation history:** only completed `answered` and `refused` turns are included in later prompts. The current in-flight turn and incomplete/failed turns are excluded.
@@ -258,7 +263,111 @@ Stream `error` events use stable codes such as `llm_not_configured`, `llm_auth_f
 
 Before answering, the service compacts older successful turns when the uncompacted window exceeds `CHAT_COMPACTION_TRIGGER_MESSAGES` or `CHAT_COMPACTION_TRIGGER_TOKENS`. Older turns are summarized incrementally while the newest `CHAT_COMPACTION_KEEP_MESSAGES` messages stay verbatim. Summaries are best-effort and fall back to the recent window if summarization fails. A `summary_through_position` watermark prevents stale summaries from overwriting newer conversation state.
 
-See [Current limitations](#current-limitations) for retrieval and endpoint scope.
+See [Current limitations](#current-limitations) for endpoint scope.
+
+### List conversations
+
+`GET /api/v1/{project_id}/conversations?limit=20&offset=0`
+
+Returns conversations for the project, newest first, with message counts. `limit` is `1`–`100` (default `20`); `offset` is `>= 0` (default `0`).
+
+```json
+{
+  "project_id": "my-project",
+  "limit": 20,
+  "offset": 0,
+  "conversations": [
+    {
+      "conversation_id": "c73f...",
+      "created_at": "2026-12-20T12:00:00Z",
+      "summary": null,
+      "summary_through_position": null,
+      "message_count": 2
+    }
+  ]
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | Invalid project ID |
+| `404` | Project not found |
+| `422` | Invalid pagination |
+
+### Get conversation history
+
+`GET /api/v1/{project_id}/conversations/{conversation_id}`
+
+Returns the conversation and its persisted turns ordered by user-message position. Each turn includes the answer attempt status/metadata, the user and optional assistant messages, and citation snapshots. Failed or incomplete attempts are included; `assistant_message` is `null` when no assistant message was saved.
+
+```json
+{
+  "conversation_id": "c73f...",
+  "project_id": "my-project",
+  "created_at": "2026-12-20T12:00:00Z",
+  "summary": null,
+  "summary_through_position": null,
+  "turns": [
+    {
+      "attempt_id": "a18e...",
+      "status": "answered",
+      "error_code": null,
+      "citation_status": "verified",
+      "provider": "openai",
+      "model_id": "gpt-test",
+      "prompt_tokens": 120,
+      "completion_tokens": 18,
+      "created_at": "2026-12-20T12:00:01Z",
+      "finished_at": "2026-12-20T12:00:03Z",
+      "user_message": {
+        "id": "u1...",
+        "position": 0,
+        "role": "user",
+        "content": "What is the reimbursement limit?",
+        "created_at": "2026-12-20T12:00:01Z",
+        "sources": null
+      },
+      "assistant_message": {
+        "id": "m2...",
+        "position": 1,
+        "role": "assistant",
+        "content": "The limit is 100 dollars [S1].",
+        "created_at": "2026-12-20T12:00:03Z",
+        "sources": [
+          {
+            "marker": "S1",
+            "chunk_id": "...",
+            "source_id": "...",
+            "title": "handbook.pdf",
+            "url": null,
+            "snippet": "...",
+            "locator": "page 3"
+          }
+        ]
+      },
+      "citations": [
+        {
+          "marker": "S1",
+          "citation_order": 1,
+          "chunk_id": "...",
+          "title": "handbook.pdf",
+          "url": null,
+          "locator": "page 3",
+          "chunk_text": "..."
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | Invalid project ID |
+| `404` | Project not found, or conversation not found in this project |
+| `422` | Invalid conversation UUID |
+
+The conversation must belong to the path project; cross-project IDs return `404`.
 
 ### Delete a file
 
@@ -320,7 +429,9 @@ Settings are read from `.env`; see `.env.example` for defaults and required valu
 
 | Variable | Description | Default |
 |---|---|---|
-| `CHAT_RETRIEVAL_LIMIT` | Vector candidates fetched per query | `50` |
+| `CHAT_RETRIEVAL_LIMIT` | Candidates fetched per retriever (vector and keyword) | `50` |
+| `CHAT_RETRIEVAL_MIN_SIMILARITY` | Minimum cosine similarity (`-1` to `1`) for vector candidates | `0.25` |
+| `CHAT_RRF_K` | RRF rank constant (`> 0`) used to fuse vector and keyword results | `60` |
 | `CHAT_EVIDENCE_MAX_ITEMS` | Max evidence items selected for the prompt | `8` |
 | `CHAT_EVIDENCE_MAX_CHARS` | Max total evidence characters in the prompt | `6000` |
 | `CHAT_EVIDENCE_SNIPPET_CHARS` | Max snippet length in evidence events | `500` |
@@ -343,9 +454,9 @@ Settings are read from `.env`; see `.env.example` for defaults and required valu
 
 ## Current limitations
 
-- Retrieval is vector-only. There is no keyword/hybrid search and no similarity threshold: the service uses the closest available chunk matches, so refusal happens when no usable evidence is selected (for example, a project with no processed chunks).
 - Chat is streaming-only; there is no non-streaming chat endpoint.
-- There is no endpoint yet to fetch conversation history or messages.
+- Conversation history endpoints are read-only; there are no endpoints to rename or delete conversations.
+- Keyword search uses PostgreSQL's `english` text-search configuration.
 - The service does not include authentication or multi-tenant access control.
 
 ## Tests
@@ -358,15 +469,15 @@ uv run python -m unittest discover -s tests -v
 
 ```text
 src/mini_rag/
-├── api/            # routers (health, data, chat), dependencies
+├── api/            # routers (health, data, chat, conversations), dependencies
 ├── core/           # settings, database, exceptions, error codes
 ├── llm/            # LLMInterface, OpenAI provider, factory, enums
 ├── models/         # projects, resources, chunks, conversations, messages,
 │                   #   answer attempts, evidence, citations
-├── repositories/   # database access for models
-├── schemas/        # request models (Pydantic)
+├── repositories/   # database access for models (including hybrid search)
+├── schemas/        # request/response models (Pydantic)
 ├── services/       # file, resource, project, process, embedding, retrieval,
-│                   #   compaction, evidence, prompt, citations, chat
+│                   #   compaction, evidence, prompt, citations, chat, history
 └── main.py         # FastAPI app and lifespan
 
 migrations/         # Alembic migrations
@@ -383,5 +494,5 @@ tests/              # unittest suite
 - [x] Embeddings + vector store
 - [x] Retrieval + grounded streaming answer generation
 - [x] Conversation compaction and citation persistence
-- [ ] Conversation history retrieval endpoint
-- [ ] Hybrid retrieval and similarity thresholds
+- [x] Conversation history retrieval endpoint
+- [x] Hybrid retrieval and similarity thresholds
