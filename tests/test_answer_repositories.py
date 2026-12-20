@@ -81,6 +81,23 @@ class AnswerAttemptRepositoryTests(unittest.IsolatedAsyncioTestCase):
         sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
         self.assertIn("answer_attempts.id", sql)
 
+    async def test_get_by_conversation_orders_attempts(self) -> None:
+        attempts = [
+            AnswerAttempt(
+                conversation_uuid=uuid.uuid4(),
+                user_message_uuid=uuid.uuid4(),
+            )
+        ]
+        session = FakeSession(FakeResult(scalars=attempts))
+        repo = AnswerAttemptRepository(session)
+
+        found = await repo.get_by_conversation(uuid.uuid4())
+
+        self.assertEqual(found, attempts)
+        sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
+        self.assertIn("answer_attempts.conversation_uuid", sql)
+        self.assertIn("ORDER BY answer_attempts.created_at", sql)
+
 
 class AnswerEvidenceRepositoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_add_many_flushes(self) -> None:
@@ -117,6 +134,32 @@ class AnswerCitationRepositoryTests(unittest.IsolatedAsyncioTestCase):
         sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
         self.assertIn("answer_citations.attempt_uuid", sql)
         self.assertIn("ORDER BY answer_citations.citation_order", sql)
+
+    async def test_get_by_attempts_filters_and_orders(self) -> None:
+        citations = [
+            AnswerCitation(
+                attempt_uuid=uuid.uuid4(),
+                marker="S1",
+                citation_order=1,
+                chunk_text="text",
+            )
+        ]
+        session = FakeSession(FakeResult(scalars=citations))
+        repo = AnswerCitationRepository(session)
+
+        found = await repo.get_by_attempts([citations[0].attempt_uuid])
+
+        self.assertEqual(found, citations)
+        sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
+        self.assertIn("answer_citations.attempt_uuid IN", sql)
+        self.assertIn("ORDER BY answer_citations.attempt_uuid", sql)
+
+    async def test_get_by_attempts_skips_query_when_empty(self) -> None:
+        session = FakeSession()
+        repo = AnswerCitationRepository(session)
+
+        self.assertEqual(await repo.get_by_attempts([]), [])
+        self.assertEqual(session.statements, [])
 
     async def test_add_many_flushes(self) -> None:
         session = FakeSession()

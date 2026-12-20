@@ -23,6 +23,16 @@ class AnswerAttemptRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_conversation(
+        self, conversation_uuid: uuid.UUID
+    ) -> list[AnswerAttempt]:
+        result = await self.session.execute(
+            select(AnswerAttempt)
+            .where(AnswerAttempt.conversation_uuid == conversation_uuid)
+            .order_by(AnswerAttempt.created_at, AnswerAttempt.id)
+        )
+        return list(result.scalars().all())
+
 
 class AnswerEvidenceRepository:
     def __init__(self, session: AsyncSession):
@@ -75,5 +85,17 @@ class AnswerCitationRepository:
             select(AnswerCitation)
             .where(AnswerCitation.attempt_uuid == attempt_uuid)
             .order_by(AnswerCitation.citation_order)
+        )
+        return list(result.scalars().all())
+
+    async def get_by_attempts(
+        self, attempt_uuids: list[uuid.UUID]
+    ) -> list[AnswerCitation]:
+        if not attempt_uuids:
+            return []
+        result = await self.session.execute(
+            select(AnswerCitation)
+            .where(AnswerCitation.attempt_uuid.in_(attempt_uuids))
+            .order_by(AnswerCitation.attempt_uuid, AnswerCitation.citation_order)
         )
         return list(result.scalars().all())

@@ -89,6 +89,27 @@ class BuildCandidatesTests(unittest.TestCase):
         candidates = build_candidates([make_match(metadata={})])
         self.assertIsNone(candidates[0].locator)
 
+    def test_preserves_hybrid_rank_metadata(self) -> None:
+        base = make_match(text="hybrid")
+        match = ChunkMatch(
+            chunk=base.chunk,
+            resource=base.resource,
+            distance=None,
+            vector_rank=None,
+            keyword_rank=2,
+            rrf_score=1 / 62,
+        )
+
+        candidates = build_candidates([match])
+
+        self.assertIsNone(candidates[0].vector_rank)
+        self.assertEqual(candidates[0].keyword_rank, 2)
+        self.assertAlmostEqual(candidates[0].rrf_score, 1 / 62)
+        rows = build_evidence_rows(uuid.uuid4(), candidates, [])
+        self.assertIsNone(rows[0].vector_rank)
+        self.assertEqual(rows[0].keyword_rank, 2)
+        self.assertAlmostEqual(rows[0].rrf_score, 1 / 62)
+
 
 class SelectEvidenceTests(unittest.TestCase):
     def test_caps_number_of_items(self) -> None:

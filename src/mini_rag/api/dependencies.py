@@ -15,6 +15,7 @@ from mini_rag.services.chat_service import ChatService
 from mini_rag.services.compaction import CompactionService
 from mini_rag.services.embedding_service import EmbeddingService
 from mini_rag.services.file_service import FileService
+from mini_rag.services.history_service import ConversationHistoryService
 from mini_rag.services.process_service import ProcessService
 from mini_rag.services.resource_service import ResourceService
 
@@ -117,4 +118,14 @@ def get_chat_service(
         compaction_service=compaction_service,
         file_service=file_service,
         settings=settings,
+    )
+
+
+def get_history_service(
+    request: Request,
+    file_service: FileService = Depends(get_file_service),
+) -> ConversationHistoryService:
+    return ConversationHistoryService(
+        session_factory=request.app.state.session_factory,
+        file_service=file_service,
     )

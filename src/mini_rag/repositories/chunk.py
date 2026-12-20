@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Chunk, Resource
@@ -11,7 +11,10 @@ from ..models import Chunk, Resource
 class ChunkMatch:
     chunk: Chunk
     resource: Resource
-    distance: float
+    distance: float | None = None
+    vector_rank: int | None = None
+    keyword_rank: int | None = None
+    rrf_score: float | None = None
 
 
 class ChunkRepository:
@@ -64,6 +67,37 @@ class ChunkRepository:
                 chunk=row[0],
                 resource=row[1],
                 distance=float(row[2]),
+            )
+            for row in result.all()
+        ]
+
+    async def search_keyword_by_project(
+        self,
+        project_uuid: uuid.UUID,
+        query: str,
+        top_k: int = 5,
+    ) -> list[ChunkMatch]:
+        if not query or not query.strip() or top_k <= 0:
+            return []
+        search_config = literal_column("'english'")
+        tsvector = func.to_tsvector(search_config, Chunk.chunk_text)
+        tsquery = func.websearch_to_tsquery(search_config, query)
+        rank = func.ts_rank_cd(tsvector, tsquery).label("rank")
+        result = await self.session.execute(
+            select(Chunk, Resource, rank)
+            .join(Resource, Chunk.resource_uuid == Resource.id)
+            .where(
+                Resource.project_uuid == project_uuid,
+                tsvector.op("@@")(tsquery),
+            )
+            .order_by(rank.desc(), Chunk.chunk_order, Chunk.id)
+            .limit(top_k)
+        )
+        return [
+            ChunkMatch(
+                chunk=row[0],
+                resource=row[1],
+                distance=None,
             )
             for row in result.all()
         ]

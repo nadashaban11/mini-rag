@@ -1,9 +1,9 @@
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Conversation
+from ..models import Conversation, Message
 
 
 class ConversationRepository:
@@ -48,3 +48,23 @@ class ConversationRepository:
         await self.session.execute(
             delete(Conversation).where(Conversation.id == conversation_uuid)
         )
+
+    async def list_by_project(
+        self,
+        project_uuid: uuid.UUID,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[tuple[Conversation, int]]:
+        message_count = (
+            select(func.count(Message.id))
+            .where(Message.conversation_uuid == Conversation.id)
+            .scalar_subquery()
+        )
+        result = await self.session.execute(
+            select(Conversation, message_count)
+            .where(Conversation.project_uuid == project_uuid)
+            .order_by(Conversation.created_at.desc(), Conversation.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return [(row[0], int(row[1])) for row in result.all()]
